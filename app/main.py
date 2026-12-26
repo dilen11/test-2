@@ -7,17 +7,21 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.db import migrate
+from app.deps import Db
+from app.observability import add_request_logging, configure_logging
 from app.routers import auth, notes, teams
 
 
 def create_app(db_path: str) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        configure_logging()
         migrate(db_path)
         yield
 
     app = FastAPI(title="Team Notes", version="1.0.0", lifespan=lifespan)
     app.state.db_path = db_path
+    add_request_logging(app)
     app.include_router(auth.router)
     app.include_router(teams.router)
     app.include_router(notes.router)
@@ -30,7 +34,8 @@ def create_app(db_path: str) -> FastAPI:
         return JSONResponse({"detail": detail}, status_code=422)
 
     @app.get("/health", tags=["health"])
-    def health():
+    def health(db: Db):
+        db.execute("SELECT 1 FROM users LIMIT 1")  # Fails if the database is unusable.
         return {"status": "ok"}
 
     return app
