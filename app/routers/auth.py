@@ -1,7 +1,7 @@
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from app.db import timestamp, transaction
 from app.deps import CurrentUser, Db, Token
@@ -9,6 +9,8 @@ from app.schemas import LoginIn, RegisterIn, TokenOut, UserOut
 from app.security import DUMMY_HASH, hash_password, hash_token, new_token, verify_password
 
 SESSION_LIFETIME = timedelta(days=7)
+MAX_FAILED_LOGINS = 10
+FAILED_LOGIN_WINDOW = timedelta(minutes=15)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -28,8 +30,33 @@ def register(body: RegisterIn, db: Db):
     return dict(row)
 
 
-@router.post("/login", response_model=TokenOut)
-def login(body: LoginIn, db: Db):
+def record_login_attempt(db: sqlite3.Connection, email: str, ip: str) -> None:
+    """Limit password guessing, per email and address together.
+
+    Limiting by email alone would let anyone lock a user out. The attempt is
+    counted before the password is checked, so parallel guesses can't slip past.
+    """
+    now = datetime.now(UTC)
+    with transaction(db):
+        db.execute(
+            "DELETE FROM login_attempts WHERE attempted_at <= ?",
+            (timestamp(now - FAILED_LOGIN_WINDOW),),
+        )
+        count = db.execute(
+            "SELECT count(*) FROM login_attempts WHERE email = ? AND ip = ?", (email, ip)
+        ).fetchone()[0]
+        if count >= MAX_FAILED_LOGINS:
+            retry_after = str(int(FAILED_LOGIN_WINDOW.total_seconds()))
+            raise HTTPException(
+                429, "Too many failed logins; try again later", {"Retry-After": retry_after}
+            )
+        db.execute("INSERT INTO login_attempts VALUES (?, ?, ?)", (email, ip, timestamp(now)))
+
+
+@router.post("/login", response_model=TokenOut, responses={429: {"description": "Rate limited"}})
+def login(body: LoginIn, db: Db, request: Request):
+    email, ip = body.email.lower(), request.client.host if request.client else ""
+    record_login_attempt(db, email, ip)
     user = db.execute(
         "SELECT id, password_hash FROM users WHERE email = ?", (body.email,)
     ).fetchone()
@@ -41,6 +68,7 @@ def login(body: LoginIn, db: Db):
     now = datetime.now(UTC)
     expires_at = timestamp(now + SESSION_LIFETIME)
     with transaction(db):
+        db.execute("DELETE FROM login_attempts WHERE email = ? AND ip = ?", (email, ip))
         db.execute("DELETE FROM sessions WHERE expires_at <= ?", (timestamp(now),))
         db.execute(
             "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
