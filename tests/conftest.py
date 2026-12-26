@@ -31,3 +31,15 @@ def login(app, client):
         return user_client
 
     return _login
+
+
+@pytest.fixture
+def team(login):
+    """A team owned by ann with bob as a member, plus an outsider, eve."""
+
+    class Team:
+        ann, bob, eve = login("ann"), login("bob"), login("eve")
+        id = ann.post("/teams", json={"name": "Platform"}).json()["id"]
+
+    Team.ann.post(f"/teams/{Team.id}/members", json={"email": "bob@example.com"})
+    return Team

@@ -1,6 +1,6 @@
 """Request and response bodies."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, EmailStr, Field, StringConstraints
 
@@ -28,3 +28,29 @@ class UserOut(BaseModel):
 class TokenOut(BaseModel):
     token: str
     expires_at: str
+
+
+Role = Literal["owner", "member"]
+
+
+class TeamIn(BaseModel):
+    name: Name
+
+
+class TeamOut(BaseModel):
+    id: int
+    name: str
+    created_at: str
+    role: Role  # The caller's own role.
+
+
+class MemberIn(BaseModel):
+    email: EmailStr
+    role: Role = "member"
+
+
+class MemberOut(BaseModel):
+    user_id: int
+    email: str
+    name: str
+    role: Role
