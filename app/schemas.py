@@ -70,9 +70,7 @@ Tag = Annotated[
     str,
     StringConstraints(strip_whitespace=True, to_lower=True, min_length=1, max_length=50),
 ]
-Tags = Annotated[
-    list[Tag], Field(max_length=20), AfterValidator(lambda tags: sorted(set(tags)))
-]
+Tags = Annotated[list[Tag], Field(max_length=20), AfterValidator(lambda tags: sorted(set(tags)))]
 
 
 class NoteIn(BaseModel):
@@ -110,6 +108,20 @@ class NoteOut(BaseModel):
     version: int
     created_at: str
     updated_at: str
+    deleted_at: str | None
+
+
+class VersionSummary(BaseModel):
+    version: int
+    title: str
+    visibility: Visibility
+    edited_by: int
+    created_at: str
+
+
+class VersionOut(VersionSummary):
+    body: str
+    tags: list[str]
 
 
 class NotePage(BaseModel):
