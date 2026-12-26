@@ -1,9 +1,16 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app import security
 from app.main import create_app
 
 PASSWORD = "correct horse"
+
+
+@pytest.fixture(autouse=True)
+def fast_password_hashing(monkeypatch):
+    monkeypatch.setitem(security._SCRYPT, "n", 2)
+    monkeypatch.setattr("app.routers.auth.DUMMY_HASH", security.hash_password("unused"))
 
 
 @pytest.fixture
