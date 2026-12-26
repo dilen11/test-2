@@ -7,12 +7,18 @@ A REST backend for notes shared within small teams. Python 3.11+, FastAPI and SQ
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-uvicorn app.main:app
+uvicorn app.main:app --no-access-log
 ```
 
 Interactive API docs are at <http://127.0.0.1:8000/docs>. Data is stored in `notes.db`; set `NOTES_DB` to use another path.
 
-Run the tests with `python -m pytest`.
+Run the tests with `python -m pytest`, and the linter with `ruff check .`.
+
+Or with Docker, keeping the data in a volume:
+
+```bash
+docker build -t notes . && docker run -p 8000:8000 -v notes-data:/data notes
+```
 
 ## Try it
 
@@ -44,18 +50,24 @@ Run the last command twice and the second gets a `412`, because the note is now 
 | `POST /auth/register`, `/auth/login`, `/auth/logout` | Create an account; get or revoke a token (valid for 7 days) |
 | `GET /auth/me` | The current user |
 | `POST /teams`, `GET /teams` | Create a team (you become its owner); list your teams |
+| `PATCH /teams/{id}` | Rename a team (owners) |
 | `GET /teams/{id}/members`, `POST` | List members; add a registered user by email (owners) |
+| `PATCH /teams/{id}/members/{user_id}` | Make someone an owner or a member (owners) |
 | `DELETE /teams/{id}/members/{user_id}` | Remove a member (owners), or leave |
 | `POST /teams/{id}/notes` | Create a note |
-| `GET /notes` | List notes across your teams. Filters: `team_id`, `tag`, `q`. Paging: `limit`, `cursor` |
-| `GET /notes/{id}`, `PATCH`, `DELETE` | Read, edit or delete a note. `PATCH` needs `If-Match` |
+| `GET /notes` | List notes across your teams. Filters: `team_id`, `tag`, `q`, `trashed`. Paging: `limit`, `cursor` |
+| `GET /notes/{id}`, `PATCH`, `DELETE` | Read, edit or trash a note. `PATCH` needs `If-Match` |
+| `POST /notes/{id}/restore` | Bring a note back from the trash |
+| `GET /notes/{id}/versions`, `GET .../versions/{n}` | List past versions, or read one |
+| `POST /notes/{id}/versions/{n}/restore` | Save an old version as the newest. Needs `If-Match` |
+| `GET /health` | Checks that the service can reach its database |
 
 Who can do what with a note:
 
 | | Author | Team owner | Team member | Anyone else |
 | --- | --- | --- | --- | --- |
 | Read or edit a `team` note | yes | yes | yes | 404 |
-| Delete a `team` note | yes | yes | no | 404 |
+| Delete or restore a `team` note | yes | yes | no | 404 |
 | Change visibility | yes | no | no | 404 |
 | Anything with a `private` note | yes | 404 | 404 | 404 |
 
@@ -67,7 +79,7 @@ The author must still be a member of the team.
 
 Every note lives in a team and is either `team` (the default) or `private` to its author. That covers "shared amongst several small teams" without per-person permissions, which are harder to reason about and which small teams rarely need.
 
-The rule is written once, as the `VISIBLE_NOTES` query in `app/routers/notes.py`. Reading, listing, searching, editing and deleting all start from it, so a new endpoint can't easily forget the check. Notes you can't see return 404 rather than 403, so the API doesn't confirm they exist.
+The rule is written once, as the `_VISIBLE_NOTES` query in `app/notes_store.py`. Reading, listing, searching, editing and deleting all start from it, so a new endpoint can't easily forget the check. Notes you can't see return 404 rather than 403, so the API doesn't confirm they exist.
 
 **Tradeoff:** a note can't be shared with two teams or with one person outside the team.
 
@@ -85,6 +97,9 @@ Several small teams produce little write traffic, and SQLite gives transactions,
 
 ## Smaller decisions
 
+- **Nothing is lost by accident.** Deleting moves a note to the trash, and every save is kept as a full copy. Copies use more space than diffs but are much simpler to read and restore. Versions saved while a note was private stay hidden from teammates after it is shared.
+- **Failed logins are limited** to 10 per 15 minutes for each email and IP address together. Limiting by email alone would let anyone lock a user out. Behind a proxy, uvicorn must be told to trust its forwarded headers, or everyone shares one address.
+- **One JSON log line per request,** with an ID that is also returned as `X-Request-ID`. Search terms are never logged.
 - **Opaque session tokens, not JWTs.** Logout takes effect at once. The cost is one indexed lookup per request. Only token hashes are stored.
 - **Cursor paging, not offsets.** New notes don't shift later pages. A note edited while someone is paging moves to the top, so they may miss it until they refresh.
 - **Search matches every word as a prefix,** and results are ordered by last update, not relevance.
@@ -95,10 +110,9 @@ Several small teams produce little write traffic, and SQLite gives transactions,
 
 **Add**
 
-- Note history and restore. Deletes are permanent today, which is the gap I would close first.
-- Rate limiting on login and registration, password reset, and email invitations.
-- Role changes, and renaming or deleting teams.
-- Structured logs, CI and a container image.
+- Permanent deletion: emptying the trash, removing a version that holds a secret, and deleting teams. Nothing can be erased through the API today, which is the gap I would close first.
+- Password reset, email invitations, and a limit on registrations.
+- A cap on request size, set at a reverse proxy.
 
 **Change**
 
@@ -112,14 +126,18 @@ Several small teams produce little write traffic, and SQLite gives transactions,
 ## Layout
 
 ```
-app/main.py         App factory
-app/db.py           Connections, transactions, migrations
-app/deps.py         Per-request database connection and current user
-app/security.py     Password and token hashing
-app/schemas.py      Request and response bodies
-app/routers/        auth, teams, notes
-app/migrations/     Numbered SQL files
-tests/              API tests against a real temporary database
+app/main.py            App factory
+app/db.py              Connections, transactions, migrations
+app/deps.py            Per-request database connection and current user
+app/security.py        Password and token hashing
+app/observability.py   Request logging and unexpected errors
+app/schemas.py         Request and response bodies
+app/pagination.py      Cursors
+app/notes_store.py     All SQL for notes, including the access rule
+app/routers/           HTTP endpoints: auth, teams, notes
+app/migrations/        Numbered SQL files
+tests/                 API tests against a real temporary database
+.github/workflows/     Lint, tests and a container check on every push
 ```
 
 ## Use of AI
