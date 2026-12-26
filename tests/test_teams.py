@@ -37,3 +37,24 @@ def test_last_owner_cannot_leave(team):
 
 def test_ids_too_large_for_the_database_are_a_client_error(team):
     assert team.ann.get(f"/teams/{2**63}/members").status_code == 422
+
+
+def test_only_owners_can_rename_a_team(team):
+    url, body = f"/teams/{team.id}", {"name": "Infra"}
+    assert team.bob.patch(url, json=body).status_code == 403
+    assert team.eve.patch(url, json=body).status_code == 404
+    assert team.ann.patch(url, json=body).json()["name"] == "Infra"
+    assert team.bob.get("/teams").json()[0]["name"] == "Infra"
+
+
+def test_ownership_can_be_handed_over_but_never_lost(team):
+    url = f"/teams/{team.id}/members"
+    ann, bob, eve = (f"{url}/{person.user['id']}" for person in (team.ann, team.bob, team.eve))
+    assert team.bob.patch(bob, json={"role": "owner"}).status_code == 403
+    assert team.ann.patch(eve, json={"role": "owner"}).status_code == 404
+    assert team.ann.patch(ann, json={"role": "member"}).status_code == 409
+    assert team.ann.get("/teams").json()[0]["role"] == "owner"
+
+    assert team.ann.patch(bob, json={"role": "owner"}).status_code == 200
+    assert team.ann.patch(ann, json={"role": "member"}).status_code == 200
+    assert team.ann.patch(bob, json={"role": "member"}).status_code == 403

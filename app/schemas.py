@@ -56,6 +56,10 @@ class MemberIn(BaseModel):
     role: Role = "member"
 
 
+class RoleIn(BaseModel):
+    role: Role
+
+
 class MemberOut(BaseModel):
     user_id: int
     email: str
