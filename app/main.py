@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.db import migrate
-from app.routers import auth, teams
+from app.routers import auth, notes, teams
 
 
 def create_app(db_path: str) -> FastAPI:
@@ -18,6 +18,7 @@ def create_app(db_path: str) -> FastAPI:
     app.state.db_path = db_path
     app.include_router(auth.router)
     app.include_router(teams.router)
+    app.include_router(notes.router)
 
     @app.get("/health", tags=["health"])
     def health():
